@@ -1,0 +1,13 @@
+{
+  "name": "moviebot",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node bot.js",
+    "dev": "node bot.js"
+  },
+  "dependencies": {
+    "telegraf": "^4",
+    "axios": "^1"
+  }
+}

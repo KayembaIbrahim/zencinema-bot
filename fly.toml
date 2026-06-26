@@ -1,0 +1,20 @@
+app = "zencinema-bot"
+primary_region = "ams"
+
+[env]
+  BOT_TOKEN = "8989441465:AAEldLjawgXXTFHaUZEhqwMNnVZaWPEcQ6s"
+  CHANNEL_ID = "@Zainsdepinfactory"
+  OWNER_ID = "955396728"
+  ADMIN_IDS = "955396728,998248732"
+
+[http_service]
+  internal_port = 3001
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1
