@@ -105,12 +105,12 @@ bot.start(async (ctx) => {
 bot.help(async (ctx) => {
   await ctx.reply(
     `🎬 *MovieBot Commands*\n\n` +
-    `🔍 \`/search [name]\` — Search movies\n` +
-    `🔥 \`/trending\` — Trending this week\n` +
-    `🎥 \`/browse [genre]\` — Browse by genre (Action, Horror, Comedy...)\n` +
-    `📌 \`/recent\` — Most recent added movies\n` +
-    `⭐ \`/top\` — Top rated movies\n` +
-    `🎲 \`/random\` — Surprise me!\n\n` +
+    `🔍 `/search [name]` — Search movies\n` +
+    `🔥 `/trending` — Trending this week\n` +
+    `🎥 `/browse [genre]` — Browse by genre (Action, Horror, Comedy...)\n` +
+    `📌 `/recent` — Most recent added movies\n` +
+    `⭐ `/top` — Top rated movies\n` +
+    `🎲 `/random` — Surprise me!\n\n` +
     `*Your catalog* — use /save while viewing to bookmark movies\n` +
     `Use /watchlist to see your saved movies.`,
     { parse_mode: "Markdown" }
@@ -482,65 +482,45 @@ bot.action(/download_(\d+)/, async (ctx) => {
 // Admin: Add a movie to the catalog
 bot.command("addmovie", async (ctx) => {
   if (!ADMINS.has(ctx.from.id.toString())) return ctx.reply("⛔ Admin only.");
-  const args = ctx.message.text.replace(/^\/addmovie\s*/i, "").trim();
-  if (!args) return ctx.reply("Usage: /addmovie title|quality|size|link\nExample: /addmovie Inception|1080p|1.4GB|https://t.me/...");
+  const args = ctx.message.text.replace(`/addmovie`, "").trim();
+  if (!args) return ctx.reply("Usage: /addmovie Title|Quality|Size|Link\n\nExample:\n/addmovie TikTok Video|HD|30MB|https://t.me/Zainsdepinfactory/10");
 
   const parts = args.split("|").map(s => s.trim());
   const [title, quality = "HD", size = "", download_link = ""] = parts;
 
   try {
-    const results = await searchMovie(title);
-    if (!results.length) return ctx.reply("❌ Could not find that movie on TMDB.");
+    let poster = "";
+    try {
+      const results = await searchMovie(title);
+      if (results.length > 0) {
+        const movie = results[0];
+        const details = await getMovieDetails(movie.id);
+        poster = movie.poster_path ? `\${TMDB_IMG}\${movie.poster_path}` : "";
+      }
+    } catch (e) { /* TMDB optional */ }
 
-    const movie = results[0];
-    const details = await getMovieDetails(movie.id);
     const entry = {
       id: Date.now().toString(36),
-      tmdb_id: movie.id,
-      title: movie.title,
-      year: movie.release_date?.split("-")[0] || "N/A",
-      quality,
-      size,
-      download_link,
-      poster: movie.poster_path ? `${TMDB_IMG}${movie.poster_path}` : "",
-      genres: details.genres?.map(g => g.name) || [],
-      rating: movie.vote_average,
+      title: title,
+      quality, size, download_link,
+      poster, year: "",
+      genres: ["User Upload"],
       added_at: new Date().toISOString(),
     };
 
     db.movies.push(entry);
     saveDB(db);
-    // Auto-deploy site
-    try { require("child_process").exec("bash /root/moviebot/deploy-site.sh"); } catch(e) { console.error("Deploy failed:", e.message); }
-    await ctx.reply(`✅ *"${movie.title}"* added to catalog!\nQuality: ${quality} | Size: ${size}`, { parse_mode: "Markdown" });
+    try { require("child_process").exec("bash /root/moviebot/deploy-site.sh"); } catch(e) {}
 
-    // Also post to channel if configured
+    await ctx.reply(`✅ *"\${title}"* added to catalog!\nQuality: \${quality} | Size: \${size || "N/A"}`, { parse_mode: "Markdown" });
+
     if (CHANNEL_ID) {
-      const genres = details.genres?.map(g => g.name).join(", ") || "N/A";
-      const caption =
-        `🎬 *${movie.title}* (${entry.year})\n\n` +
-        `⭐ ${movie.vote_average?.toFixed(1)} | ${genres}\n` +
-        `📦 *Quality:* ${quality}\n` +
-        `📏 *Size:* ${size || "N/A"}\n\n` +
-        `${details.overview?.slice(0, 300) || ""}\n\n` +
-        `🔽 *Download:* 👇`;
-
-      const buttons = [];
-      if (download_link) buttons.push([Markup.button.url("📥 Download Now", download_link)]);
-      buttons.push([Markup.button.url("🎬 Watch Trailer", `https://www.youtube.com/results?search_query=${encodeURIComponent(movie.title + " trailer")}`)]);
-
-      await ctx.telegram.sendPhoto(
-        CHANNEL_ID,
-        { url: entry.poster || `${TMDB_IMG}${movie.poster_path}` },
-        {
-          caption,
-          parse_mode: "Markdown",
-          ...Markup.inlineKeyboard(buttons),
-        }
-      );
+      const caption = `🎬 *\${title}*\n📦 \${quality}\${size ? " | " + size : ""}\n\n🔽 Download👇`;
+      const buttons = download_link ? [[Markup.button.url("📥 Download", download_link)]] : [];
+      try { await ctx.telegram.sendMessage(CHANNEL_ID, caption, { parse_mode: "Markdown", ...Markup.inlineKeyboard(buttons) }); } catch(e) {}
     }
   } catch (e) {
-    ctx.reply("⚠️ Failed to add movie.");
+    ctx.reply("❌ Failed: " + e.message);
   }
 });
 
