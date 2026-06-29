@@ -1,87 +1,108 @@
 #!/usr/bin/env python3
-"""Generate and deploy ZenCinema website with embedded movie catalog."""
-import json, re, subprocess, sys
+"""Generate and deploy ZenCinema website with embedded movie data + stream URLs."""
+import json, re, subprocess, sys, urllib.request, urllib.parse
+from datetime import datetime
+
+BOT_TOKEN = "8989441465:AAEldLjawgXXTFHaUZEhqwMNnVZaWPEcQ6s"
+TMDB_API_KEY = "15d2ea6d0dc1d476efbca3eba2b9bbfb"
+
+def get_stream_url(file_id):
+    """Resolve Telegram file_id to a direct download URL."""
+    if not file_id:
+        return None
+    try:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getFile?file_id={file_id}"
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read())
+        if data.get("ok") and data["result"].get("file_path"):
+            return f"https://api.telegram.org/file/bot{BOT_TOKEN}/{data['result']['file_path']}"
+    except Exception as e:
+        print(f"  ⚠️  file_id resolve failed: {e}")
+    return None
+
+def search_tmdb(title):
+    """Search TMDB for a poster."""
+    try:
+        q = urllib.parse.quote(title)
+        url = f"https://api.themoviedb.org/3/search/multi?api_key={TMDB_API_KEY}&query={q}&page=1"
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read())
+        if data.get("results"):
+            for r in data["results"]:
+                if r.get("poster_path"):
+                    return f"https://image.tmdb.org/t/p/w500{r['poster_path']}"
+    except:
+        pass
+    return None
 
 def main():
-    # Load movies
+    # Read movie data
     try:
         with open("/root/moviebot/movies.json") as f:
-            movies = json.load(f).get("movies", [])
+            data = json.load(f)
     except:
-        movies = []
-
-    # Load template
+        data = {"movies": [], "users": {}}
+    
+    movies = data.get("movies", [])
+    users = data.get("users", {})
+    
+    n = len(movies)
+    now = datetime.now()
+    subs = sum(1 for u in users.values() if u.get("subscription") and 
+               datetime.fromisoformat(u["subscription"]["expires_at"]) > now)
+    
+    print(f"📦 Processing {n} movies...")
+    
+    # Resolve stream URLs for movies with file_id
+    resolved = 0
+    for m in movies:
+        if not m.get("stream_url") and m.get("file_id"):
+            url = get_stream_url(m["file_id"])
+            if url:
+                m["stream_url"] = url
+                resolved += 1
+        
+        # Try to get poster if missing
+        if not m.get("poster") and m.get("title"):
+            clean = re.sub(r'VJ\s*JR|VJ|S\d+\.?\s*E\d+|S\d+|E\d+', '', m["title"], flags=re.I)
+            clean = re.sub(r'[._]', ' ', clean).strip()
+            if len(clean) > 3:
+                poster = search_tmdb(clean)
+                if poster:
+                    m["poster"] = poster
+    
+    print(f"  ✅ Resolved {resolved} stream URLs")
+    
+    # Read template
     with open("/root/moviesite/index.html") as f:
         html = f.read()
-
-    # Build movie cards
-    cards = ""
-    for m in reversed(movies):
-        poster = m.get("poster", "")
-        q = m.get("quality", "")
-        t = m.get("title", "Unknown")
-        y = m.get("year", "")
-        s = m.get("size", "")
-        lk = m.get("download_link", "https://t.me/Zainsdepinfactory")
-
-        ph = f'<img src="{poster}" alt="{t}" loading="lazy" />' if poster else "🎬"
-        pd = f'<div class="movie-poster">{ph}</div>'
-        qb = f'<div class="movie-quality">{q}</div>' if q else ""
-        yh = f'<span class="movie-year">{y}</span>' if y else ""
-        sh = f'<span class="movie-year">{s}</span>' if s else ""
-
-        cards += f"""
-          <div class="movie-card" onclick="window.open('{lk}','_blank')">
-            {pd}
-            {qb}
-            <div class="movie-info">
-              <div class="movie-title">{t}</div>
-              <div class="movie-meta">{yh}{sh}</div>
-            </div>
-          </div>"""
-
-    n = len(movies)
-    empty = ""
-    if n == 0:
-        empty = """
-          <div class="empty-state" style="grid-column:1/-1">
-            <div class="icon">📦</div>
-            <h3>No movies uploaded yet</h3>
-            <p>Movies are being added daily. Join the channel now!</p>
-            <a href="https://t.me/Zainsdepinfactory" class="channel-btn" target="_blank" style="display:inline-flex;margin-top:0.5rem">📢 Join @Zainsdepinfactory</a>
-          </div>"""
-
-    # Replace catalog section
-    new_section = f"""    <div id="catalogSection">
-      <div class="section-title">
-        🎥 Movie Catalog <span class="count">({n})</span>
-      </div>
-      <div class="movie-grid" id="movieGrid">
-        {cards}
-        {empty}
-      </div>
-    </div>"""
-
-    old_marker = '<div id="catalogSection">'
-    idx = html.find(old_marker)
-    if idx > 0:
-        # Find the end of this section (3 nested divs)
-        end1 = html.find('</div>', idx) + 6
-        end2 = html.find('</div>', end1) + 6
-        end3 = html.find('</div>', end2) + 6
-        html = html[:idx] + new_section + html[end3:]
-
-    # Update badge count
+    
+    # Update movie count badge
+    html = re.sub(r'<strong id="mc">[^<]+</strong>', f'<strong id="mc">{n}</strong>', html)
+    
+    # Update series count
+    total_series = len(set(
+        re.sub(r'VJ\s*JR|VJ|S\d+\.?\s*E\d+|S\d+|E\d+', '', m.get("title",""), flags=re.I).strip()
+        for m in movies
+    ))
     html = re.sub(
-        r'<strong id="movieCount">[^<]+</strong>',
-        f'<strong id="movieCount">{n}</strong>',
+        r'<span id="cc"[^>]*>[^<]+</span>',
+        f'<span id="cc" style="font-weight:400;color:#666;font-size:.9rem">({total_series} series, {n} eps)</span>',
         html
     )
-
+    
+    # Embed movie data as JSON (replace existing)
+    movies_json = json.dumps(movies)
+    embed = f'<script id="md" type="application/json">{movies_json}</script>'
+    html = re.sub(r'<script id="md"[^>]*>.*?</script>', embed, html, flags=re.DOTALL)
+    
+    # Write
     with open("/root/moviesite/index.html", "w") as f:
         f.write(html)
-
-    print(f"✅ Site generated with {n} movies")
+    
+    print(f"✅ Site generated: {n} movies, {total_series} series, {subs} subscribers")
     sys.exit(0)
 
 if __name__ == "__main__":
